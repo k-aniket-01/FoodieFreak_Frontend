@@ -69,6 +69,7 @@ export const paymentApi = {
   history: params => api.get("/payment/history", { params }),
   get: id => api.get(`/payment/${id}`),
   refund: body => api.post("/refund/create", body),
+  owner_history: body => api.post("/canteen/payments/", body)
 };
 export const notificationApi = {
   all: () => api.get("/notification/get"),
@@ -142,7 +143,7 @@ export const ownerApi = {
   markOrderReady: orderApi.ready,
   completeOrder: orderApi.complete,
   cancelOrder: orderApi.cancelCanteen,
-  paymentHistory: paymentApi.history,
+  paymentHistory: paymentApi.owner_history,
   refundPayment: paymentApi.refund,
   dashboardStats: reportApi.stats,
   revenueReport: reportApi.revenue,

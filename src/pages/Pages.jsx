@@ -960,65 +960,125 @@ export function DailyMenu() {
     </>
   );
 }
+
+
 export function PaymentsPage({ owner = false }) {
   const { data, loading, error, reload } = useLoad(() =>
     owner
       ? ownerApi.paymentHistory({ page: 1, per_page: 50 })
       : customerApi.paymentHistory({ page: 1, per_page: 50 }),
   );
+
   const refund = async (r) => {
     const reason = prompt("Refund reason (optional):") || "Customer request";
+
     try {
-      await ownerApi.refundPayment({ payment_id: getId(r), reason });
+      await ownerApi.refundPayment({
+        payment_id: r.payment_id,
+        reason,
+      });
+
       toast.success("Refund request submitted");
       reload();
     } catch (e) {
       toast.error(getErrorMessage(e));
     }
   };
+
+  const columns = [
+    {
+      key: owner ? "payment_id" : "id",
+      label: "Payment ID",
+    },
+    {
+      key: "order_id",
+      label: "Order ID",
+    },
+    ...(owner
+      ? [
+          {
+            key: "name",
+            label: "Customer",
+          },
+        ]
+      : [
+          {
+            key: "gateway_payment_id",
+            label: "Gateway Reference",
+          },
+        ]),
+    {
+      key: "amount",
+      label: "Amount",
+      render: (v, r) => money(v, r.currency || "INR"),
+    },
+    {
+      key: "gateway",
+      label: "Gateway",
+    },
+    {
+      key: "payment_method",
+      label: "Payment Method",
+    },
+    {
+      key: "status",
+      label: "Status",
+      render: (v) => status(v),
+    },
+    ...(!owner
+      ? [
+          {
+            key: "paid_at",
+            label: "Paid At",
+            render: (v) => date(v),
+          },
+        ]
+      : []),
+    ...(owner
+  ? [
+      {
+        key: "actions",
+        label: "Actions",
+        render: (_, r) =>
+          r.status === "SUCCESS" ? (
+            <button
+              className="text-xs font-semibold text-orange-600"
+              onClick={() => refund(r)}
+            >
+              Create refund
+            </button>
+          ) : null,
+      },
+    ]
+  : []),
+  ];
+
   return (
     <>
       <PageHeader
         eyebrow="PAYMENTS"
-        title={owner ? "Payment management" : "Payment history"}
-        description="Review payment records and transaction statuses."
+        title={owner ? "Payment Management" : "Payment History"}
+        description={
+          owner
+            ? "Monitor customer payments and manage refunds."
+            : "Review your payment history and transaction details."
+        }
       />
+
       <Card>
         {loading ? (
           <Loading />
         ) : error ? (
           <ErrorState message={error} onRetry={reload} />
         ) : (
-          <DataTable
-            columns={[
-              { key: "id", label: "Payment ID" },
-              { key: "order_id", label: "Order" },
-              { key: "amount", label: "Amount", render: (v) => money(v) },
-              { key: "gateway_payment_id", label: "Gateway reference" },
-              { key: "payment_method", label: "Method" },
-              { key: "status", label: "Status", render: (v) => status(v) },
-              { key: "paid_at", label: "Paid at", render: (v) => date(v) },
-              {
-                key: "actions",
-                label: "",
-                render: (_, r) =>
-                  owner && r.status === "SUCCESS" ? (
-                    <button
-                      className="text-xs font-semibold text-orange-600"
-                      onClick={() => refund(r)}
-                    >
-                      Create refund
-                    </button>
-                  ) : null,
-              },
-            ]}
-            rows={array(data)}
-          />
+          <DataTable columns={columns} rows={array(data)} />
         )}
       </Card>
     </>
   );
 }
+
+
 export function NotificationsPage() {
   const role = useAuth().user?.role;
   const notificationApi = role === "owner" ? ownerApi : customerApi;
