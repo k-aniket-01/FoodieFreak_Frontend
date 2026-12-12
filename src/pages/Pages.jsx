@@ -607,7 +607,7 @@ export function OrdersPage({ owner = false }) {
               { key: "created_at", label: "Created", render: (v) => date(v) },
               { key: "total_items", label: "Items" },
               { key: "total_amount", label: "Amount", render: (v) => money(v) },
-              { key: "status", label: "Status", render: (v) => status(v) },
+              { key: "status", label: "Order Status", render: (v) => status(v) },
               {
                 key: "actions",
                 label: "Actions",
@@ -880,18 +880,34 @@ export function DailyMenu() {
     new Date().toISOString().slice(0, 10),
   );
   const [selected, setSelected] = useState({});
-  const publish = async () => {
-    try {
-      const food_items = Object.entries(selected)
-        .filter(([, v]) => v)
-        .map(([id]) => ({ food_item_id: Number(id), available_qty: 20 }));
-      await ownerApi.createDailyMenu({ menu_date: dateValue, food_items });
-      toast.success("Daily menu published");
-      reload();
-    } catch (e) {
-      toast.error(getErrorMessage(e));
+  
+const publish = async () => {
+  try {
+    const food_items = Object.entries(selected)
+      .filter(([, qty]) => Number(qty) > 0)
+      .map(([id, qty]) => ({
+        food_item_id: Number(id),
+        available_qty: Number(qty),
+      }));
+
+    if (!food_items.length) {
+      toast.error("Please select at least one food item");
+      return;
     }
-  };
+
+    await ownerApi.createDailyMenu({
+      menu_date: dateValue,
+      food_items,
+    });
+
+    toast.success("Daily menu published");
+    setSelected({});
+    reload();
+  } catch (e) {
+    toast.error(getErrorMessage(e));
+  }
+};
+
   return (
     <>
       <PageHeader
@@ -915,23 +931,61 @@ export function DailyMenu() {
           ) : foods.error ? (
             <ErrorState message={foods.error} />
           ) : (
-            array(foods.data).map((f) => (
-              <label
-                key={getId(f)}
-                className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0"
-              >
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 accent-orange-600"
-                  checked={!!selected[getId(f)]}
-                  onChange={(e) =>
-                    setSelected({ ...selected, [getId(f)]: e.target.checked })
-                  }
-                />
-                <span className="flex-1 text-sm font-medium">{getName(f)}</span>
-                <span className="text-sm text-slate-500">{money(f.price)}</span>
-              </label>
-            ))
+            
+array(foods.data).map((f) => {
+  const id = getId(f);
+  const isSelected = selected[id] !== undefined;
+
+  return (
+    <div
+      key={id}
+      className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0"
+    >
+      <input
+        type="checkbox"
+        className="h-4 w-4 accent-orange-600"
+        checked={isSelected}
+        onChange={(e) => {
+          setSelected((prev) => {
+            const updated = { ...prev };
+
+            if (e.target.checked) {
+              updated[id] = 20;
+            } else {
+              delete updated[id];
+            }
+
+            return updated;
+          });
+        }}
+      />
+
+      <span className="flex-1 text-sm font-medium">
+        {getName(f)}
+      </span>
+
+      <span className="text-sm text-slate-500">
+        {money(f.price)}
+      </span>
+
+      {isSelected && (
+        <input
+          type="number"
+          min="1"
+          className="field w-20"
+          value={selected[id]}
+          onChange={(e) =>
+            setSelected((prev) => ({
+              ...prev,
+              [id]: Number(e.target.value),
+            }))
+          }
+        />
+      )}
+    </div>
+  );
+})
+
           )}
           <Button onClick={publish}>Publish daily menu</Button>
         </Card>
