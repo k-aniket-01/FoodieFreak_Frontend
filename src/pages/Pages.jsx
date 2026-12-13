@@ -306,26 +306,41 @@ export function OwnerDashboard() {
 
 export function MenuPage() {
   const { data, loading, error, reload } = useLoad(() =>
-    customerApi.foodItems(),
+    customerApi.todayMenu(),
   );
+
   const cats = useLoad(() => customerApi.categories());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
   const { setCartCount } = useCart();
-  const foods = array(data).filter(
-    (f) =>
+
+  // Extract nested food_item details
+  const foods = array(data).filter((menu) => {
+    const f = menu.food_item;
+
+    if (!f) return false;
+
+    return (
       getName(f).toLowerCase().includes(query.toLowerCase()) &&
-      (category === "all" || String(f.category_id) === category),
-  );
-  const add = async (f) => {
+      (category === "all" ||
+        String(f.category_id) === category)
+    );
+  });
+
+  const add = async (menu) => {
     try {
-      await customerApi.addCartItem({ food_item_id: getId(f), quantity: 1 });
+      await customerApi.addCartItem({
+        food_item_id: menu.food_item.id,
+        quantity: 1,
+      });
+
       setCartCount((c) => c + 1);
-      toast.success(`${getName(f)} added to cart`);
+      toast.success(`${getName(menu.food_item)} added to cart`);
     } catch (e) {
       toast.error(getErrorMessage(e));
     }
   };
+
   return (
     <>
       <PageHeader
@@ -333,12 +348,14 @@ export function MenuPage() {
         title="Explore the menu"
         description="Find something delicious from today's canteen selection."
       />
+
       <div className="mb-5 flex flex-col gap-3 sm:flex-row">
         <div className="relative flex-1">
           <Search
             size={17}
             className="absolute left-3 top-3.5 text-slate-400"
           />
+
           <input
             className="field pl-10"
             placeholder="Search food items..."
@@ -346,12 +363,14 @@ export function MenuPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
+
         <select
           className="field sm:max-w-56"
           value={category}
           onChange={(e) => setCategory(e.target.value)}
         >
           <option value="all">All categories</option>
+
           {array(cats.data).map((c) => (
             <option key={getId(c)} value={getId(c)}>
               {getName(c)}
@@ -359,44 +378,70 @@ export function MenuPage() {
           ))}
         </select>
       </div>
+
       {loading ? (
         <Loading />
       ) : error ? (
         <ErrorState message={error} onRetry={reload} />
       ) : foods.length ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {foods.map((f) => (
-            <Card key={getId(f)} className="overflow-hidden !p-0">
-              <div className="food-placeholder">
-                <Utensils size={32} />
-                <span>FoodieFreak</span>
-              </div>
-              <div className="p-5">
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="font-bold text-slate-900">{getName(f)}</h3>
-                  <span className="font-bold text-orange-600">
-                    {money(f.price)}
-                  </span>
+          {foods.map((menu) => {
+            const f = menu.food_item;
+
+            const available =
+              menu.is_available &&
+              f.is_available &&
+              f.is_active &&
+              menu.available_qty > 0;
+
+            return (
+              <Card
+                key={menu.id}
+                className="overflow-hidden !p-0"
+              >
+                <div className="food-placeholder">
+                  <Utensils size={32} />
+                  <span>FoodieFreak</span>
                 </div>
-                <p className="mt-2 min-h-10 text-sm leading-5 text-slate-500">
-                  {f.description || "Freshly prepared and ready to order."}
-                </p>
-                <div className="mt-4 flex items-center justify-between">
-                  <span className="text-xs text-slate-400">
-                    {f.is_available === false
-                      ? "Currently unavailable"
-                      : "Available"}
-                  </span>
-                  <Button
-                    disabled={f.is_available === false}
-                    onClick={() => add(f)}
-                  >
-                    <Plus size={15} /> Add to cart
-                  </Button>
+
+                <div className="p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="font-bold text-slate-900">
+                      {getName(f)}
+                    </h3>
+
+                    <span className="font-bold text-orange-600">
+                      {money(f.price)}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 min-h-10 text-sm leading-5 text-slate-500">
+                    {f.description ||
+                      "Freshly prepared and ready to order."}
+                  </p>
+
+                  <div className="mt-3 text-xs text-slate-500">
+                    {available
+                      ? `${menu.available_qty} available`
+                      : "Currently unavailable"}
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between">
+                    <span className="text-xs text-slate-400">
+                      {available ? "Available" : "Sold out"}
+                    </span>
+
+                    <Button
+                      disabled={!available}
+                      onClick={() => add(menu)}
+                    >
+                      <Plus size={15} /> Add to cart
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            </Card>
-          ))}
+              </Card>
+            );
+          })}
         </div>
       ) : (
         <Empty
@@ -407,6 +452,7 @@ export function MenuPage() {
     </>
   );
 }
+
 export function CartPage() {
   const [cart, setCart] = useState(null),
     [loading, setLoading] = useState(true),
