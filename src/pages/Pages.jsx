@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
+import RazorpayCheckout from "@razorpay/razorpay-js/checkout";
 import {
   Activity,
   ArrowDownRight,
@@ -228,7 +229,6 @@ export function OwnerDashboard() {
           label="Total orders"
           value={metrics.total_orders ?? metrics.orders ?? "—"}
           icon={ShoppingBag}
-          
         />
         <Stat
           label="Total revenue"
@@ -322,8 +322,7 @@ export function MenuPage() {
 
     return (
       getName(f).toLowerCase().includes(query.toLowerCase()) &&
-      (category === "all" ||
-        String(f.category_id) === category)
+      (category === "all" || String(f.category_id) === category)
     );
   });
 
@@ -395,10 +394,7 @@ export function MenuPage() {
               menu.available_qty > 0;
 
             return (
-              <Card
-                key={menu.id}
-                className="overflow-hidden !p-0"
-              >
+              <Card key={menu.id} className="overflow-hidden !p-0">
                 <div className="food-placeholder">
                   <Utensils size={32} />
                   <span>FoodieFreak</span>
@@ -406,9 +402,7 @@ export function MenuPage() {
 
                 <div className="p-5">
                   <div className="flex items-start justify-between gap-3">
-                    <h3 className="font-bold text-slate-900">
-                      {getName(f)}
-                    </h3>
+                    <h3 className="font-bold text-slate-900">{getName(f)}</h3>
 
                     <span className="font-bold text-orange-600">
                       {money(f.price)}
@@ -416,8 +410,7 @@ export function MenuPage() {
                   </div>
 
                   <p className="mt-2 min-h-10 text-sm leading-5 text-slate-500">
-                    {f.description ||
-                      "Freshly prepared and ready to order."}
+                    {f.description || "Freshly prepared and ready to order."}
                   </p>
 
                   <div className="mt-3 text-xs text-slate-500">
@@ -431,10 +424,7 @@ export function MenuPage() {
                       {available ? "Available" : "Sold out"}
                     </span>
 
-                    <Button
-                      disabled={!available}
-                      onClick={() => add(menu)}
-                    >
+                    <Button disabled={!available} onClick={() => add(menu)}>
                       <Plus size={15} /> Add to cart
                     </Button>
                   </div>
@@ -478,16 +468,108 @@ export function CartPage() {
       toast.error(getErrorMessage(e));
     }
   };
-  const checkout = async () => {
-    try {
-      const res = pick(await customerApi.createOrder());
-      toast.success("Order placed");
-      setCartCount(0);
-      navigate(`/customer/orders`);
-    } catch (e) {
-      toast.error(getErrorMessage(e));
+
+  
+const checkout = async () => {
+  try {
+    // Step 1: Create food order
+    const orderResponse = await customerApi.createOrder();
+    const order = pick(orderResponse);
+
+    const orderId = order?.id ?? order?.order_id;
+
+    if (!orderId) {
+      throw new Error("Order ID was not returned.");
     }
-  };
+
+    // Step 2: Create payment
+    const paymentResponse = await customerApi.createPayment(orderId);
+    const payment = pick(paymentResponse);
+
+    console.log("PAYMENT RESPONSE:", payment);
+
+    // Follow the working HTML response contract
+    const paymentId = payment?.payment_id;
+    const gatewayOrderId =
+      payment?.gateway_order_id || payment?.id;
+
+    if (!paymentId || !gatewayOrderId) {
+      throw new Error("Invalid payment details returned by server.");
+    }
+
+    // Step 3: Razorpay key
+    const razorpayKey =
+      payment.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID;
+
+    if (!razorpayKey) {
+      throw new Error("Razorpay Key ID is missing.");
+    }
+
+    // Step 4: Checkout options
+    const options = {
+      key: razorpayKey,
+      amount: payment.amount,
+      currency: payment.currency,
+      name: "FoodieFreak",
+      description: "Order Payment",
+      order_id: gatewayOrderId,
+
+      handler: async (response) => {
+        try {
+          // Step 5: Verify payment
+          const verifyResponse = await customerApi.verifyPayment({
+            payment_id: paymentId,
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_signature: response.razorpay_signature,
+          });
+
+          const verifyData = pick(verifyResponse);
+
+          if (verifyData === true) {
+            toast.success("Payment verified successfully!");
+            setCartCount(0);
+            navigate("/customer/orders");
+          } else {
+            throw new Error("Payment verification failed.");
+          }
+
+        } catch (error) {
+          console.error("Verification error:", error);
+          toast.error(getErrorMessage(error));
+        }
+      },
+
+      modal: {
+        ondismiss: () => {
+          toast.error("Payment popup closed by user.");
+        },
+      },
+
+      theme: {
+        color: "#3399cc",
+      },
+    };
+
+    // Step 6: Initialize npm Razorpay SDK
+    const razorpay = await RazorpayCheckout(options);
+
+    razorpay.on("payment.failed", (response) => {
+      console.error("Payment failed:", response.error);
+      toast.error(
+        response.error?.description || "Payment failed."
+      );
+    });
+
+    // Step 7: Open checkout
+    razorpay.open();
+
+  } catch (error) {
+    console.error("Checkout error:", error);
+    toast.error(getErrorMessage(error));
+  }
+};
+
   if (loading) return <Loading />;
   return (
     <>
@@ -653,7 +735,11 @@ export function OrdersPage({ owner = false }) {
               { key: "created_at", label: "Created", render: (v) => date(v) },
               { key: "total_items", label: "Items" },
               { key: "total_amount", label: "Amount", render: (v) => money(v) },
-              { key: "status", label: "Order Status", render: (v) => status(v) },
+              {
+                key: "status",
+                label: "Order Status",
+                render: (v) => status(v),
+              },
               {
                 key: "actions",
                 label: "Actions",
@@ -926,33 +1012,33 @@ export function DailyMenu() {
     new Date().toISOString().slice(0, 10),
   );
   const [selected, setSelected] = useState({});
-  
-const publish = async () => {
-  try {
-    const food_items = Object.entries(selected)
-      .filter(([, qty]) => Number(qty) > 0)
-      .map(([id, qty]) => ({
-        food_item_id: Number(id),
-        available_qty: Number(qty),
-      }));
 
-    if (!food_items.length) {
-      toast.error("Please select at least one food item");
-      return;
+  const publish = async () => {
+    try {
+      const food_items = Object.entries(selected)
+        .filter(([, qty]) => Number(qty) > 0)
+        .map(([id, qty]) => ({
+          food_item_id: Number(id),
+          available_qty: Number(qty),
+        }));
+
+      if (!food_items.length) {
+        toast.error("Please select at least one food item");
+        return;
+      }
+
+      await ownerApi.createDailyMenu({
+        menu_date: dateValue,
+        food_items,
+      });
+
+      toast.success("Daily menu published");
+      setSelected({});
+      reload();
+    } catch (e) {
+      toast.error(getErrorMessage(e));
     }
-
-    await ownerApi.createDailyMenu({
-      menu_date: dateValue,
-      food_items,
-    });
-
-    toast.success("Daily menu published");
-    setSelected({});
-    reload();
-  } catch (e) {
-    toast.error(getErrorMessage(e));
-  }
-};
+  };
 
   return (
     <>
@@ -977,61 +1063,59 @@ const publish = async () => {
           ) : foods.error ? (
             <ErrorState message={foods.error} />
           ) : (
-            
-array(foods.data).map((f) => {
-  const id = getId(f);
-  const isSelected = selected[id] !== undefined;
+            array(foods.data).map((f) => {
+              const id = getId(f);
+              const isSelected = selected[id] !== undefined;
 
-  return (
-    <div
-      key={id}
-      className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0"
-    >
-      <input
-        type="checkbox"
-        className="h-4 w-4 accent-orange-600"
-        checked={isSelected}
-        onChange={(e) => {
-          setSelected((prev) => {
-            const updated = { ...prev };
+              return (
+                <div
+                  key={id}
+                  className="flex items-center gap-3 border-b border-slate-100 py-3 last:border-0"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-orange-600"
+                    checked={isSelected}
+                    onChange={(e) => {
+                      setSelected((prev) => {
+                        const updated = { ...prev };
 
-            if (e.target.checked) {
-              updated[id] = 20;
-            } else {
-              delete updated[id];
-            }
+                        if (e.target.checked) {
+                          updated[id] = 20;
+                        } else {
+                          delete updated[id];
+                        }
 
-            return updated;
-          });
-        }}
-      />
+                        return updated;
+                      });
+                    }}
+                  />
 
-      <span className="flex-1 text-sm font-medium">
-        {getName(f)}
-      </span>
+                  <span className="flex-1 text-sm font-medium">
+                    {getName(f)}
+                  </span>
 
-      <span className="text-sm text-slate-500">
-        {money(f.price)}
-      </span>
+                  <span className="text-sm text-slate-500">
+                    {money(f.price)}
+                  </span>
 
-      {isSelected && (
-        <input
-          type="number"
-          min="1"
-          className="field w-20"
-          value={selected[id]}
-          onChange={(e) =>
-            setSelected((prev) => ({
-              ...prev,
-              [id]: Number(e.target.value),
-            }))
-          }
-        />
-      )}
-    </div>
-  );
-})
-
+                  {isSelected && (
+                    <input
+                      type="number"
+                      min="1"
+                      className="field w-20"
+                      value={selected[id]}
+                      onChange={(e) =>
+                        setSelected((prev) => ({
+                          ...prev,
+                          [id]: Number(e.target.value),
+                        }))
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })
           )}
           <Button onClick={publish}>Publish daily menu</Button>
         </Card>
@@ -1060,7 +1144,6 @@ array(foods.data).map((f) => {
     </>
   );
 }
-
 
 export function PaymentsPage({ owner = false }) {
   const { data, loading, error, reload } = useLoad(() =>
@@ -1135,22 +1218,22 @@ export function PaymentsPage({ owner = false }) {
         ]
       : []),
     ...(owner
-  ? [
-      {
-        key: "actions",
-        label: "Actions",
-        render: (_, r) =>
-          r.status === "SUCCESS" ? (
-            <button
-              className="text-xs font-semibold text-orange-600"
-              onClick={() => refund(r)}
-            >
-              Create refund
-            </button>
-          ) : null,
-      },
-    ]
-  : []),
+      ? [
+          {
+            key: "actions",
+            label: "Actions",
+            render: (_, r) =>
+              r.status === "SUCCESS" ? (
+                <button
+                  className="text-xs font-semibold text-orange-600"
+                  onClick={() => refund(r)}
+                >
+                  Create refund
+                </button>
+              ) : null,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -1177,7 +1260,6 @@ export function PaymentsPage({ owner = false }) {
     </>
   );
 }
-
 
 export function NotificationsPage() {
   const role = useAuth().user?.role;
@@ -1314,7 +1396,6 @@ export function ProfilePage() {
   );
 }
 
-
 export function ReportsPage() {
   const [range, setRange] = useState({ start_date: "", end_date: "" });
   const [kind, setKind] = useState("revenue");
@@ -1400,210 +1481,231 @@ export function ReportsPage() {
         //   </pre>
         // </Card>
 
-<Card className="mt-5 overflow-hidden border border-slate-200 dark:border-slate-700 shadow-lg rounded-2xl">
-  {/* Header */}
-  <div className="flex flex-wrap items-center justify-between gap-3 p-5 border-b border-slate-200 dark:border-slate-700">
-    <div>
-      <h2 className="text-xl font-bold text-slate-800 dark:text-white">
-        Order Analytics
-      </h2>
-      <p className="text-sm text-slate-500 mt-1">
-        Overview of your order performance
-      </p>
-    </div>
-    <span className="px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
-      Report Generated
-    </span>
-  </div>
+        <Card className="mt-5 overflow-hidden border border-slate-200 dark:border-slate-700 shadow-lg rounded-2xl">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-5 border-b border-slate-200 dark:border-slate-700">
+            <div>
+              <h2 className="text-xl font-bold text-slate-800 dark:text-white">
+                Order Analytics
+              </h2>
+              <p className="text-sm text-slate-500 mt-1">
+                Overview of your order performance
+              </p>
+            </div>
+            <span className="px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+              Report Generated
+            </span>
+          </div>
 
-  <div className="p-5 space-y-7">
+          <div className="p-5 space-y-7">
+            {/* Summary Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="rounded-xl p-4 bg-gradient-to-br from-indigo-500 to-indigo-700 text-white shadow-md">
+                <p className="text-sm text-indigo-100">Total Orders</p>
+                <h3 className="text-3xl font-bold mt-2">
+                  {result?.total_orders ?? 0}
+                </h3>
+                <p className="text-xs text-indigo-100 mt-2">
+                  Orders in selected period
+                </p>
+              </div>
 
-    {/* Summary Cards */}
-    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-      <div className="rounded-xl p-4 bg-gradient-to-br from-indigo-500 to-indigo-700 text-white shadow-md">
-        <p className="text-sm text-indigo-100">Total Orders</p>
-        <h3 className="text-3xl font-bold mt-2">
-          {result?.total_orders ?? 0}
-        </h3>
-        <p className="text-xs text-indigo-100 mt-2">
-          Orders in selected period
-        </p>
-      </div>
+              <div className="rounded-xl p-4 bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-md">
+                <p className="text-sm text-emerald-100">Completed Orders</p>
+                <h3 className="text-3xl font-bold mt-2">
+                  {result?.status_summary?.completed ?? 0}
+                </h3>
+                <p className="text-xs text-emerald-100 mt-2">
+                  Successfully completed
+                </p>
+              </div>
 
-      <div className="rounded-xl p-4 bg-gradient-to-br from-emerald-500 to-emerald-700 text-white shadow-md">
-        <p className="text-sm text-emerald-100">Completed Orders</p>
-        <h3 className="text-3xl font-bold mt-2">
-          {result?.status_summary?.completed ?? 0}
-        </h3>
-        <p className="text-xs text-emerald-100 mt-2">
-          Successfully completed
-        </p>
-      </div>
+              <div className="rounded-xl p-4 bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md">
+                <p className="text-sm text-amber-100">Pending Orders</p>
+                <h3 className="text-3xl font-bold mt-2">
+                  {result?.status_summary?.active_orders ?? 0}
+                </h3>
+                <p className="text-xs text-amber-100 mt-2">
+                  Awaiting processing
+                </p>
+              </div>
+            </div>
 
-      <div className="rounded-xl p-4 bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-md">
-        <p className="text-sm text-amber-100">Pending Orders</p>
-        <h3 className="text-3xl font-bold mt-2">
-          {result?.status_summary?.active_orders ?? 0}
-        </h3>
-        <p className="text-xs text-amber-100 mt-2">
-          Awaiting processing
-        </p>
-      </div>
-    </div>
+            {/* Date Range */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
+              <div>
+                <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
+                  Report Period
+                </p>
+                <p className="text-sm font-semibold text-slate-800 dark:text-white mt-1">
+                  {result?.start_date}{" "}
+                  <span className="text-indigo-500 mx-2">→</span>{" "}
+                  {result?.end_date}
+                </p>
+              </div>
+              <span className="text-xs font-medium px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
+                Custom Date Range
+              </span>
+            </div>
 
-    {/* Date Range */}
-    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 p-4">
-      <div>
-        <p className="text-xs uppercase tracking-wider text-slate-500 font-semibold">
-          Report Period
-        </p>
-        <p className="text-sm font-semibold text-slate-800 dark:text-white mt-1">
-          {result?.start_date} <span className="text-indigo-500 mx-2">→</span> {result?.end_date}
-        </p>
-      </div>
-      <span className="text-xs font-medium px-3 py-1.5 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">
-        Custom Date Range
-      </span>
-    </div>
+            {/* Status Summary */}
+            <section>
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                  Order Status Breakdown
+                </h3>
+                <span className="text-xs text-slate-500">
+                  {result?.total_orders ?? 0} total
+                </span>
+              </div>
 
-    {/* Status Summary */}
-    <section>
-      <div className="flex items-center justify-between mb-3">
-        <h3 className="text-base font-bold text-slate-800 dark:text-white">
-          Order Status Breakdown
-        </h3>
-        <span className="text-xs text-slate-500">
-          {result?.total_orders ?? 0} total
-        </span>
-      </div>
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                      <th className="px-4 py-3 text-left font-semibold">
+                        Order Status
+                      </th>
+                      <th className="px-4 py-3 text-right font-semibold">
+                        Count
+                      </th>
+                      <th className="px-4 py-3 text-right font-semibold">
+                        Percentage
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(result?.status_summary || {}).map(
+                      ([status, count], index) => {
+                        const styles = {
+                          pending:
+                            "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
+                          preparing:
+                            "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
+                          ready:
+                            "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300",
+                          completed:
+                            "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
+                          cancelled:
+                            "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300",
+                        };
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-              <th className="px-4 py-3 text-left font-semibold">Order Status</th>
-              <th className="px-4 py-3 text-right font-semibold">Count</th>
-              <th className="px-4 py-3 text-right font-semibold">Percentage</th>
-            </tr>
-          </thead>
-          <tbody>
-            {Object.entries(result?.status_summary || {}).map(([status, count], index) => {
-              const styles = {
-                pending: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300",
-                preparing: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300",
-                ready: "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300",
-                completed: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300",
-                cancelled: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
-              };
+                        const percentage = result?.total_orders
+                          ? ((count / result.total_orders) * 100).toFixed(1)
+                          : "0.0";
 
-              const percentage = result?.total_orders
-                ? ((count / result.total_orders) * 100).toFixed(1)
-                : "0.0";
+                        return (
+                          <tr
+                            key={status}
+                            className="border-t border-slate-100 dark:border-slate-700 hover:bg-indigo-50/50 dark:hover:bg-slate-800/70 transition-colors"
+                          >
+                            <td className="px-4 py-3.5">
+                              <span
+                                className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold capitalize ${styles[status] || "bg-slate-100 text-slate-600"}`}
+                              >
+                                {status}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right font-bold text-slate-800 dark:text-white">
+                              {count}
+                            </td>
+                            <td className="px-4 py-3.5 text-right text-slate-500 dark:text-slate-400">
+                              {percentage}%
+                            </td>
+                          </tr>
+                        );
+                      },
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
 
-              return (
-                <tr
-                  key={status}
-                  className="border-t border-slate-100 dark:border-slate-700 hover:bg-indigo-50/50 dark:hover:bg-slate-800/70 transition-colors"
-                >
-                  <td className="px-4 py-3.5">
-                    <span className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold capitalize ${styles[status] || "bg-slate-100 text-slate-600"}`}>
-                      {status}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-bold text-slate-800 dark:text-white">
-                    {count}
-                  </td>
-                  <td className="px-4 py-3.5 text-right text-slate-500 dark:text-slate-400">
-                    {percentage}%
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            {/* Order Trend */}
+            <section>
+              <div className="flex items-center justify-between mb-3">
+                <div>
+                  <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                    Daily Order Trend
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Daily order activity during the selected period
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                  {result?.order_trend?.length ?? 0} Days
+                </span>
+              </div>
 
-    {/* Order Trend */}
-    <section>
-      <div className="flex items-center justify-between mb-3">
-        <div>
-          <h3 className="text-base font-bold text-slate-800 dark:text-white">
-            Daily Order Trend
-          </h3>
-          <p className="text-xs text-slate-500 mt-1">
-            Daily order activity during the selected period
-          </p>
-        </div>
-        <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-          {result?.order_trend?.length ?? 0} Days
-        </span>
-      </div>
+              <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="bg-gradient-to-r from-indigo-600 to-violet-600 text-white">
+                      <th className="px-4 py-3 text-left font-semibold">
+                        Date
+                      </th>
+                      <th className="px-4 py-3 text-left font-semibold">
+                        Order Activity
+                      </th>
+                      <th className="px-4 py-3 text-right font-semibold">
+                        Orders
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {result?.order_trend?.length > 0 ? (
+                      result.order_trend.map((item, index) => {
+                        const maxOrders = Math.max(
+                          ...result.order_trend.map((row) => row.orders),
+                          1,
+                        );
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="bg-gradient-to-r from-indigo-600 to-violet-600 text-white">
-              <th className="px-4 py-3 text-left font-semibold">Date</th>
-              <th className="px-4 py-3 text-left font-semibold">Order Activity</th>
-              <th className="px-4 py-3 text-right font-semibold">Orders</th>
-            </tr>
-          </thead>
-          <tbody>
-            {result?.order_trend?.length > 0 ? (
-              result.order_trend.map((item, index) => {
-                const maxOrders = Math.max(
-                  ...result.order_trend.map(row => row.orders),
-                  1
-                );
-
-                return (
-                  <tr
-                    key={`${item.t_date}-${index}`}
-                    className="border-t border-slate-100 dark:border-slate-700 hover:bg-indigo-50/50 dark:hover:bg-slate-800/70 transition-colors"
-                  >
-                    <td className="px-4 py-4 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
-                      {item.t_date}
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="h-2.5 w-full max-w-48 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
-                          style={{
-                            width: `${(item.orders / maxOrders) * 100}%`
-                          }}
-                        />
-                      </div>
-                    </td>
-                    <td className="px-4 py-4 text-right">
-                      <span className="inline-flex min-w-9 justify-center rounded-lg bg-indigo-100 dark:bg-indigo-900/40 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">
-                        {item.orders}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td colSpan="3" className="px-4 py-8 text-center text-slate-500">
-                  No order trend data available
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-  </div>
-</Card>
-
-
+                        return (
+                          <tr
+                            key={`${item.t_date}-${index}`}
+                            className="border-t border-slate-100 dark:border-slate-700 hover:bg-indigo-50/50 dark:hover:bg-slate-800/70 transition-colors"
+                          >
+                            <td className="px-4 py-4 font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap">
+                              {item.t_date}
+                            </td>
+                            <td className="px-4 py-4">
+                              <div className="h-2.5 w-full max-w-48 rounded-full bg-slate-100 dark:bg-slate-700 overflow-hidden">
+                                <div
+                                  className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-500"
+                                  style={{
+                                    width: `${(item.orders / maxOrders) * 100}%`,
+                                  }}
+                                />
+                              </div>
+                            </td>
+                            <td className="px-4 py-4 text-right">
+                              <span className="inline-flex min-w-9 justify-center rounded-lg bg-indigo-100 dark:bg-indigo-900/40 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">
+                                {item.orders}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td
+                          colSpan="3"
+                          className="px-4 py-8 text-center text-slate-500"
+                        >
+                          No order trend data available
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </Card>
       )}
     </>
   );
 }
-
 
 function Modal({ title, onClose, children }) {
   return (
