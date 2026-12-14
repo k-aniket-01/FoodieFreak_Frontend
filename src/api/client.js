@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const baseURL = (import.meta.env.VITE_API_BASE_URL || "https://foodiefreak.onrender.com").replace(/\/$/, "");
+const baseURL = (import.meta.env.VITE_API_BASE_URL).replace(/\/$/, "");
 export const api = axios.create({ baseURL, timeout: 25000, headers: {} });
 
 api.interceptors.request.use((config) => {
