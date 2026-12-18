@@ -1205,7 +1205,7 @@ export function PaymentsPage({ owner = false }) {
     },
     {
       key: "status",
-      label: "Status",
+      label: "Payment Status",
       render: (v) => status(v),
     },
     ...(!owner
@@ -1401,33 +1401,52 @@ export function ReportsPage() {
   const [kind, setKind] = useState("revenue");
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
-  const run = async (pdf) => {
-    setBusy(true);
-    try {
-      const params = { ...range, pdf };
-      const res =
-        kind === "revenue"
-          ? await ownerApi.revenueReport(params)
-          : kind === "orders"
-            ? await ownerApi.ordersReport(params)
-            : kind === "customers"
-              ? await ownerApi.customerStats(params)
-              : await ownerApi.dailySales(params);
-      if (pdf && res.data instanceof Blob) {
-        const url = URL.createObjectURL(res.data);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `foodiefreak-${kind}.pdf`;
-        a.click();
-        URL.revokeObjectURL(url);
-      } else setResult(pick(res));
+  
+const run = async (pdf) => {
+  setBusy(true);
+
+  try {
+    const params = { ...range, pdf };
+
+    const res =
+      kind === "revenue"
+        ? await ownerApi.revenueReport(params)
+        : kind === "orders"
+          ? await ownerApi.ordersReport(params)
+          : kind === "customers"
+            ? await ownerApi.customerStats(params)
+            : await ownerApi.dailySales(params);
+
+    if (pdf) {
+      const blob =
+        res.data instanceof Blob
+          ? res.data
+          : new Blob([res.data], { type: "application/pdf" });
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = `foodiefreak-${kind}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      window.URL.revokeObjectURL(url);
+
+      toast.success("PDF downloaded successfully");
+    } else {
+      setResult(pick(res));
       toast.success("Report loaded");
-    } catch (e) {
-      toast.error(getErrorMessage(e));
-    } finally {
-      setBusy(false);
     }
-  };
+  } catch (e) {
+    toast.error(getErrorMessage(e));
+  } finally {
+    setBusy(false);
+  }
+};
+
   return (
     <>
       <PageHeader
